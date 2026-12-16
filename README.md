@@ -1,5 +1,7 @@
 # dsh-wallpaper-player
 
+[English](#dsh-wallpaper-player) | [简体中文](README.zh-CN.md)
+
 A [DeepSeek Harness](https://github.com/deepseek-ai) bundle plugin that lists your local
 Wallpaper Engine wallpapers and plays the video ones inside a DSH settings page. Scene and
 web wallpapers show their preview image.
