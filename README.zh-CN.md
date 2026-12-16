@@ -81,18 +81,17 @@
 
 - 插件只读取本机 Wallpaper Engine / Steam 的壁纸项目，并显示在 DSH 内；不会上传壁纸或个人信息。
 - 播放偏好保存在当前 DSH Web 客户端所在环境的 `localStorage` 中，键名为 `dsh.wallpaper-player.prefs`。
-- 媒体与预览图由本机 DSH Web 服务提供。插件没有设置额外的访问鉴权，这些同源只读路由可能被浏览器里打开的其他网页调用；不要把 DSH Web 服务暴露到不可信网络。
+- 媒体与预览图由本机 DSH Web 服务提供。这些路由向 DSH Web 注册时声明 `auth: 'required'`，并且只允许经 DSH 认证的 owner 访问；匿名请求、普通连接和非 owner Peer 都会在读取壁纸库或文件之前被拒绝。
+- 访问检查兼容新旧 DSH 宿主：新版使用 WebServer 传入的已认证 `Peer`；旧版使用 `Connection.requestRejection`，或者在具备 `Connection.admit` 时核验其返回的 Peer。缺少可用的身份核验能力时按失败关闭处理（返回 503），不会退化为公开访问。
 - 本插件不会启动 Wallpaper Engine 进程，也不会修改 Windows 桌面壁纸。
 
 ## 限制
 
 - 场景（scene）与网页（web）壁纸依赖 Wallpaper Engine 的实时渲染，本插件只显示预览图，无法播放其动态效果。
 - 浏览器无法解码的视频格式会显示不支持提示；可以尝试先在壁纸项目中准备 H.264 MP4 版本。
-- 官方社区市场条目提醒：本插件的 HTTP 路由没有 DSH 的访问检查，浏览器里打开的网页可以调用它们。
-
 ## HTTP 接口（开发者）
 
-以下接口为同源、只读：
+以下接口为同源、只读，并要求已认证的 DSH owner 身份；未认证时返回 `401`、非 owner 时返回 `403`、无法完成身份核验时返回 `503`：
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -100,7 +99,7 @@
 | GET / HEAD | `/wallpaper-player/preview/:id` | 项目预览图（ETag / 304） |
 | GET / HEAD | `/wallpaper-player/media/:id` | 视频或图片流，支持 `Range`（206 / 416） |
 
-`id` 是扫描时生成的摘要，客户端无法用它请求任意文件路径。
+`id` 是扫描时生成的摘要，客户端无法用它请求任意文件路径。权限检查发生在路由分发和文件系统读取之前，拒绝请求时不会扫描壁纸库。
 
 ## 许可证
 

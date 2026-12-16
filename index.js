@@ -6,20 +6,22 @@
  */
 
 import { createLibrary } from './lib/library.js'
+import { createOwnerGuard } from './lib/guard.js'
 import { createRoutes } from './lib/routes.js'
 
 export const name = 'wallpaper-player'
 
-export const inject = ['webServer']
+export const inject = ['webServer', 'connection']
 
 export function apply(ctx, config) {
   const library = createLibrary(config)
-  const routes = createRoutes(library)
+  const routes = createRoutes(library, { guard: createOwnerGuard(ctx.connection) })
 
   ctx.effect(() => {
     const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/wallpaper-player',
+      auth: 'required',
       handler: routes,
     })
     return () => {

@@ -54,9 +54,14 @@ plugin_manager install_bundle -> <this package directory>
 
 也支持环境变量 `DSH_WALLPAPER_ENGINE_DIR` / `WALLPAPER_ENGINE_DIR` / `STEAM_PATH`。
 
-## HTTP 接口
+## Access control
 
-同源，全部只读：
+- Wallpaper files are read and streamed only on this machine; the plugin does not upload wallpapers or personal information. Playback preferences stay in the local Web client's `localStorage` under `dsh.wallpaper-player.prefs`.
+- The HTTP routes are registered with the DSH WebServer as `auth: 'required'` and admit only an authenticated DSH owner. Anonymous callers, ordinary connections, and non-owner Peers are rejected before the library is scanned or any file is read. The check runs before route dispatch and uses the authenticated Peer supplied by current DSH; on older hosts it falls back to `Connection.requestRejection`, or to `Connection.admit` when available. If none of these admission mechanisms can verify the caller, the request fails closed with `503`.
+
+## HTTP interface
+
+Same-origin, read-only, and restricted to an authenticated DSH owner. Unauthenticated callers receive `401`, non-owner callers receive `403`, and callers whose identity cannot be verified receive `503`:
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
