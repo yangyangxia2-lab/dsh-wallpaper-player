@@ -207,7 +207,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Player({ item, playing, onToggle, videoRef, wrapRef, time, duration, scrubbing, scrubValue, onScrubStart, onScrubEnd, onSeek, onLoaded, onTime, onPlay, onPause, onError, error, volume, muted, loop, speed, onVolume, onToggleMute, onToggleLoop, onSetSpeed, onToggleShuffle, shuffle, onPrev, onNext, onFullscreen }) {
+    function Player({ item, playing, onToggle, videoRef, wrapRef, time, duration, scrubbing, scrubValue, onScrubStart, onSeek, onLoaded, onTime, onPlay, onPause, onError, error, volume, muted, loop, speed, onVolume, onToggleMute, onToggleLoop, onSetSpeed, onToggleShuffle, shuffle, onPrev, onNext, onFullscreen }) {
       const video = item && item.kind === 'video' && item.playable
       const visual = item && (item.kind === 'scene' || item.kind === 'web' || (item.kind === 'image' && item.playable))
 
@@ -275,9 +275,6 @@ window.__ModuleLoader__.load({
             value: scrubbing ? scrubValue : Math.min(time, duration > 0 ? duration : 0),
             onChange: (event) => onSeek(Number(event.target.value)),
             onPointerDown: onScrubStart,
-            onPointerUp: onScrubEnd,
-            onPointerCancel: onScrubEnd,
-            onKeyUp: onScrubEnd,
             disabled: !video,
             'aria-label': t('player.progress'),
           }),
@@ -355,6 +352,8 @@ window.__ModuleLoader__.load({
       const wrapRef = React.useRef(null)
       const stateRef = React.useRef({})
       const prefsRef = React.useRef(null)
+      const scrubbingRef = React.useRef(false)
+      const pendingSeekRef = React.useRef(null)
 
       const loadLibrary = React.useCallback((refresh) => {
         setLoad((previous) => ({ ...previous, status: 'loading', error: null }))
@@ -406,6 +405,10 @@ window.__ModuleLoader__.load({
       const playlist = filtered.length > 0 ? filtered : items
 
       const select = (id) => {
+        scrubbingRef.current = false
+        pendingSeekRef.current = null
+        setScrubbing(false)
+        setScrubValue(0)
         setCurrentId(id)
         setTime(0)
         setDuration(0)
@@ -427,7 +430,15 @@ window.__ModuleLoader__.load({
       const seekBy = (delta) => {
         const video = videoRef.current
         if (!video || !Number.isFinite(video.duration)) return
-        video.currentTime = Math.max(0, Math.min(video.duration - 0.05, video.currentTime + delta))
+        const next = Math.max(0, Math.min(video.duration - 0.05, video.currentTime + delta))
+        pendingSeekRef.current = { value: next, at: Date.now() }
+        try {
+          video.currentTime = next
+        } catch {
+          pendingSeekRef.current = null
+          return
+        }
+        setTime(next)
       }
 
       const toggleMute = () => setMuted((value) => !value)
@@ -482,6 +493,10 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const video = videoRef.current
         if (!video || current === null || current.kind !== 'video' || !current.playable) return
+        scrubbingRef.current = false
+        pendingSeekRef.current = null
+        setScrubbing(false)
+        setScrubValue(0)
         setTime(0)
         setDuration(Number.isFinite(video.duration) ? video.duration : 0)
         const result = video.play()
@@ -489,6 +504,47 @@ window.__ModuleLoader__.load({
           result.catch(() => setPlaying(false))
         }
       }, [current && current.id])
+
+      // A native range fires change on pointerdown, but changing currentTime
+      // starts an asynchronous seek. Reading currentTime back on pointerup at
+      // that moment can still return the old position (usually 0), which made
+      // the thumb jump to 0:00. Keep only the latest intended position while
+      // the pointer is held and commit one seek on release.
+      React.useEffect(() => {
+        const release = () => {
+          if (!scrubbingRef.current) return
+          scrubbingRef.current = false
+          setScrubbing(false)
+          const video = videoRef.current
+          if (!video) return
+          const pending = pendingSeekRef.current
+          if (!pending) {
+            setTime(Number.isFinite(video.currentTime) ? video.currentTime : 0)
+            return
+          }
+          const total = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
+          if (!total) {
+            pendingSeekRef.current = null
+            return
+          }
+          const next = Math.max(0, Math.min(total, pending.value))
+          pendingSeekRef.current = { value: next, at: Date.now() }
+          try {
+            video.currentTime = next
+          } catch {
+            pendingSeekRef.current = null
+            return
+          }
+          setScrubValue(next)
+          setTime(next)
+        }
+        window.addEventListener('pointerup', release, true)
+        window.addEventListener('pointercancel', release, true)
+        return () => {
+          window.removeEventListener('pointerup', release, true)
+          window.removeEventListener('pointercancel', release, true)
+        }
+      }, [])
 
       React.useEffect(() => {
         const onKeyDown = (event) => {
@@ -568,26 +624,54 @@ window.__ModuleLoader__.load({
           time,
           duration,
           onSeek: (value) => {
-            setScrubValue(value)
             const element = videoRef.current
-            if (element) element.currentTime = value
+            if (!element) return
+            const total = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : 0
+            if (!total) return
+            const next = Math.max(0, Math.min(total, Number(value) || 0))
+            if (scrubbingRef.current) {
+              pendingSeekRef.current = { value: next, at: Date.now() }
+              setScrubValue(next)
+              return
+            }
+            const pending = pendingSeekRef.current
+            // A controlled range can emit a late change with its reset value
+            // while a newer committed seek is still settling.
+            if (pending !== null && Math.abs(next - pending.value) > 0.1) return
+            pendingSeekRef.current = { value: next, at: Date.now() }
+            try {
+              element.currentTime = next
+            } catch {
+              pendingSeekRef.current = null
+              return
+            }
+            setScrubValue(next)
+            setTime(next)
           },
           scrubbing,
           scrubValue,
           onScrubStart: () => {
-            setScrubValue(videoRef.current ? videoRef.current.currentTime : time)
+            const element = videoRef.current
+            scrubbingRef.current = true
+            pendingSeekRef.current = null
+            setScrubValue(element && Number.isFinite(element.currentTime) ? element.currentTime : time)
             setScrubbing(true)
-          },
-          onScrubEnd: () => {
-            setScrubbing(false)
-            if (videoRef.current) setTime(videoRef.current.currentTime || 0)
           },
           onLoaded: (event) => {
             setDuration(Number.isFinite(event.target.duration) ? event.target.duration : 0)
             setError(false)
           },
           onTime: (event) => {
-            if (!scrubbing) setTime(event.target.currentTime || 0)
+            if (scrubbingRef.current) return
+            const media = event.target
+            const raw = Number.isFinite(media.currentTime) ? media.currentTime : 0
+            const pending = pendingSeekRef.current
+            if (pending !== null) {
+              if (Math.abs(raw - pending.value) <= 0.75) pendingSeekRef.current = null
+              else if (Date.now() - pending.at < 3000) return
+              else pendingSeekRef.current = null
+            }
+            setTime(raw)
           },
           onPlay: () => setPlaying(true),
           onPause: () => setPlaying(false),

@@ -61,7 +61,7 @@ plugin_manager install_bundle -> <this package directory>
 
 ## HTTP interface
 
-Same-origin, read-only, and restricted to an authenticated DSH owner. Unauthenticated callers receive `401`, non-owner callers receive `403`, and callers whose identity cannot be verified receive `503`:
+The library and preview routes are same-origin, read-only, and restricted to an authenticated DSH owner. Unauthenticated callers receive `401`, non-owner callers receive `403`, and callers whose identity cannot be verified receive `503`:
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -70,6 +70,10 @@ Same-origin, read-only, and restricted to an authenticated DSH owner. Unauthenti
 | GET / HEAD | `/wallpaper-player/media/:id` | 视频或图片流，支持 `Range`（206 / 416） |
 
 `id` 是扫描时生成的摘要，客户端无法用它请求任意文件路径。
+
+### Seekable media stream
+
+On current DSH desktop builds, the `dsh-app://` Fetch bridge strips `Content-Length`, which makes Chromium treat video as non-seekable. After the first authenticated library request, playable items therefore receive a `mediaUrl` pointing at a private HTTP listener bound only to `127.0.0.1` on an ephemeral port. Its URL contains a random, per-activation token and only serves catalog ids as `GET`/`HEAD`, with normal `Content-Length` and `Range` semantics. The listener starts lazily, is closed when the plugin unloads, and never exposes the library, preview route, or arbitrary filesystem paths. If it cannot start, the plugin falls back to the same-origin `/wallpaper-player/media/:id` route.
 
 ## 限制
 
